@@ -1,0 +1,205 @@
+
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NEXO | Admin Dashboard</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090611;color:#eee;font-family:Arial,sans-serif}
+header{padding:18px 22px;background:#160d27;border-bottom:1px solid #6333a0}
+h2{margin:0;color:#c99aff}
+main{max-width:1100px;margin:25px auto;padding:15px}
+.panel{background:#160f24;border:1px solid #49316b;border-radius:14px;padding:20px}
+input,button{padding:12px;border-radius:8px;border:1px solid #68429a;background:#100b1b;color:white}
+input{width:100%;margin:7px 0}
+button{background:#873ee0;cursor:pointer;border:0}
+button:hover{background:#a65aff}
+#login{max-width:400px;margin:60px auto}
+#dashboard{display:none}
+.layout{display:grid;grid-template-columns:300px 1fr;gap:15px}
+#rooms{max-height:600px;overflow:auto}
+.room{padding:13px;margin:7px 0;background:#241638;border-radius:9px;cursor:pointer;overflow-wrap:anywhere}
+.room:hover,.room.active{background:#58318a}
+#messages{height:430px;overflow:auto;padding:12px;background:#0e0918;border-radius:10px;margin:12px 0}
+.msg{padding:10px 13px;margin:8px 0;border-radius:10px;max-width:80%;overflow-wrap:anywhere}
+.user{background:#302342;margin-right:auto}
+.admin{background:#6632a1;margin-left:auto}
+.bot{background:#24202c;margin-right:auto}
+small{color:#c5b5d8}
+.send{display:flex;gap:8px}
+.send input{flex:1}
+@media(max-width:650px){.layout{grid-template-columns:1fr}#rooms{max-height:200px}}
+</style>
+</head>
+<body>
+<header>
+<h2>NEXO // ADMIN CONTROL</h2>
+<small>Customer Support Dashboard</small>
+</header>
+
+<main>
+<section id="login" class="panel">
+<h2>Admin Login</h2>
+<p>เข้าสู่ระบบสำหรับผู้ดูแล NEXO</p>
+<input id="email" type="email" placeholder="อีเมลแอดมิน">
+<input id="password" type="password" placeholder="รหัสผ่าน">
+<button onclick="login()">เข้าสู่ระบบ</button>
+<p id="loginStatus"></p>
+</section>
+
+<section id="dashboard">
+<div class="layout">
+<div class="panel">
+<h3>รายชื่อลูกค้า</h3>
+<div id="rooms">กำลังโหลด...</div>
+<button onclick="logout()">ออกจากระบบ</button>
+</div>
+
+<div class="panel">
+<h3 id="chatTitle">เลือกห้องแชต</h3>
+<div id="messages"></div>
+<div class="send">
+<input id="reply" placeholder="พิมพ์ข้อความตอบลูกค้า..." onkeydown="if(event.key==='Enter')sendMessage()">
+<button onclick="sendMessage()">ส่ง</button>
+</div>
+<p id="status"></p>
+</div>
+</div>
+</section>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
+import {
+ getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut
+} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
+import {
+ getFirestore, collection, onSnapshot, query, orderBy,
+ addDoc, serverTimestamp, doc
+} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+
+const firebaseConfig = {
+ apiKey: "AIzaSyB4Nhvza9R3Y1Lk9qCJJsqpwN90njPpCF8",
+ authDomain: "nexo-chat-admin.firebaseapp.com",
+ projectId: "nexo-chat-admin",
+ storageBucket: "nexo-chat-admin.firebasestorage.app",
+ messagingSenderId: "404732508444",
+ appId: "1:404732508444:web:cceec160f3a7e8ef03e2d9",
+ measurementId: "G-TGE7XZEJ1C"
+};
+
+const ADMIN_UID = "QvUjniS7rYbSqmfBIqv8vaWjk9t1";
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+let selectedRoom = null;
+let stopRooms = null;
+let stopMessages = null;
+
+window.login = async () => {
+ const email = document.getElementById("email").value.trim();
+ const password = document.getElementById("password").value;
+ const status = document.getElementById("loginStatus");
+ status.textContent = "กำลังเข้าสู่ระบบ...";
+ try {
+  await signInWithEmailAndPassword(auth,email,password);
+ } catch(e) {
+  status.textContent = "เข้าสู่ระบบไม่สำเร็จ: " + e.message;
+ }
+};
+
+window.logout = async () => {
+ await signOut(auth);
+};
+
+onAuthStateChanged(auth, user => {
+ if(user && user.uid === ADMIN_UID) {
+  document.getElementById("login").style.display="none";
+  document.getElementById("dashboard").style.display="block";
+  loadRooms();
+ } else {
+  if(user) signOut(auth);
+  document.getElementById("login").style.display="block";
+  document.getElementById("dashboard").style.display="none";
+  if(stopRooms) stopRooms();
+  if(stopMessages) stopMessages();
+ }
+});
+
+function loadRooms(){
+ if(stopRooms) stopRooms();
+ stopRooms = onSnapshot(collection(db,"chats"), snapshot => {
+  const rooms = document.getElementById("rooms");
+  rooms.innerHTML = "";
+  if(snapshot.empty){
+   rooms.textContent = "ยังไม่มีลูกค้าทักเข้ามา";
+   return;
+  }
+  snapshot.forEach(item => {
+   const div = document.createElement("div");
+   div.className = "room" + (selectedRoom===item.id ? " active" : "");
+   div.textContent = "ลูกค้า: " + item.id.slice(0,12) + "...";
+   div.onclick = () => openRoom(item.id);
+   rooms.appendChild(div);
+  });
+ }, error => {
+  document.getElementById("rooms").textContent = "โหลดห้องแชตไม่สำเร็จ";
+ });
+}
+
+function openRoom(id){
+ selectedRoom = id;
+ document.getElementById("chatTitle").textContent = "ห้องแชต: " + id.slice(0,12);
+ document.getElementById("messages").innerHTML = "กำลังโหลดข้อความ...";
+ loadRooms();
+
+ if(stopMessages) stopMessages();
+
+ const q = query(
+  collection(db,"chats",id,"messages"),
+  orderBy("createdAt","asc")
+ );
+
+ stopMessages = onSnapshot(q, snapshot => {
+  const box = document.getElementById("messages");
+  box.innerHTML = "";
+  snapshot.forEach(item => {
+   const data = item.data();
+   const div = document.createElement("div");
+   const sender = data.sender || "user";
+   div.className = "msg " + (sender==="admin" ? "admin" : sender==="bot" ? "bot" : "user");
+   div.textContent = (sender==="admin" ? "แอดมิน: " : sender==="bot" ? "NEXO AI: " : "ลูกค้า: ") + (data.text || "");
+   box.appendChild(div);
+  });
+  box.scrollTop = box.scrollHeight;
+ }, error => {
+  document.getElementById("messages").textContent = "โหลดข้อความไม่สำเร็จ";
+ });
+}
+
+window.sendMessage = async () => {
+ const input = document.getElementById("reply");
+ const text = input.value.trim();
+ const status = document.getElementById("status");
+ if(!selectedRoom || !text) return;
+
+ input.value = "";
+ status.textContent = "กำลังส่ง...";
+ try {
+  await addDoc(collection(db,"chats",selectedRoom,"messages"),{
+   text,
+   sender:"admin",
+   createdAt:serverTimestamp()
+  });
+  status.textContent = "ส่งข้อความแล้ว";
+ } catch(e) {
+  status.textContent = "ส่งไม่สำเร็จ: " + e.message;
+  input.value = text;
+ }
+};
+</script>
+</body>
+</html>
